@@ -1,6 +1,7 @@
 import pytest
 
-from eris_validation.eris_output import ErisOutputError, read_all_cds, read_called_genes, read_cds, read_flanks
+from eris_validation.eris_output import (ErisOutputError, read_all_cds, read_called_genes, read_called_genes_by_id,
+                                        read_cds, read_flanks)
 
 REPORT = (
     "locus_id\ttarget\ttarget_identity\tcontig_path\tgene_id\tcontext\tdist_bp\ttopo_hops\torientation\teffect\n"
@@ -40,6 +41,14 @@ def test_called_genes_are_cut_from_the_assembly_by_the_assembly_gff(tmp_path, as
     (tmp_path / "asm").write_text(assembly)
     # GFF coordinates are 1-based and inclusive; a '-' gene is read on the reverse strand
     assert read_called_genes(tmp_path / "a.gff", tmp_path / "asm") == ["ATGAAA", "ATGTAA"]
+
+
+def test_called_genes_by_id_are_keyed_like_the_report_and_include_pseudogenes(tmp_path):
+    (tmp_path / "a.gff").write_text(GFF + "ctgA\tpyfgs_v0.0.3\tpseudogene\t1\t4\t1.0\t+\t0\tID=ctgA_FGS_2\n")
+    (tmp_path / "asm.fa").write_text(">ctgA\nCCATGAAAGG\n>ctgB\nGTTACATTTT\n")
+    # the report's gene_id is '<contig>_<start>_<end>', 0-based and half-open, not the GFF's ID
+    assert read_called_genes_by_id(tmp_path / "a.gff", tmp_path / "asm.fa") == {
+        "ctgA_2_8": "ATGAAA", "ctgB_1_7": "ATGTAA", "ctgA_0_4": "CCAT"}
 
 
 def test_a_called_gene_on_a_contig_missing_from_the_assembly_stops(tmp_path):

@@ -90,6 +90,32 @@ def read_called_genes(gff: Path, assembly: Path) -> list[str]:
     return sequences
 
 
+def read_called_genes_by_id(gff: Path, assembly: Path) -> dict[str, str]:
+    """
+    {gene_id: coding sequence} for every gene pyfgs called, CDS and pseudogenes (frameshifted calls, which eris also
+    reports). Keyed like the report's gene_id, `<contig>_<start>_<end>` (0-based, half-open), built from the GFF
+    columns: the GFF's own ID (`<contig>_FGS_<n>`) is not the report's.
+    """
+    contigs = _read_assembly(assembly)
+    genes = {}
+    with open(gff) as handle:
+        for line in handle:
+            fields = line.rstrip('\n').split('\t')
+            if line.startswith('#') or len(fields) < 9 or fields[2] not in ('CDS', 'pseudogene'):
+                continue
+            contig, start, end, strand = fields[0], int(fields[3]) - 1, int(fields[4]), fields[6]
+            if contig not in contigs:
+                raise ErisOutputError(f"called gene on contig {contig} in {gff} is not in {assembly}")
+            seq = contigs[contig][start:end]
+            genes[f"{contig}_{start}_{end}"] = reverse_complement(seq) if strand == '-' else seq
+    return genes
+
+
+def read_assembly(path: Path) -> dict[str, str]:
+    """{contig: sequence} from a GFA (its S lines) or a FASTA."""
+    return _read_assembly(path)
+
+
 def _read_assembly(path: Path) -> dict[str, str]:
     """{contig: sequence} from a GFA (its S lines) or a FASTA."""
     with open(path) as handle:

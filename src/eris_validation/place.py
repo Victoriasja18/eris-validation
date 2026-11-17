@@ -45,6 +45,29 @@ class GenePlacer:
                     for h in hits if h.mlen == best]
         return self._search(seq)
 
+    def place_projected(self, sequence: str, start: int, end: int) -> list[Placement]:
+        """
+        Places `sequence` and returns where its part [start, end) lands, at every equally good placement. Cut a
+        segment with context on each side so that identical copies (repeated IS) are told apart by their context.
+        The projection is linear from the alignment's ends, so indels near the segment shift it by a few bases.
+        """
+        hits = list(self._aligner.map(sequence.upper()))
+        if not hits:
+            return []
+        best = max(h.mlen for h in hits)
+        placements = []
+        for h in (h for h in hits if h.mlen == best):
+            q_start, q_end = max(start, h.q_st), min(end, h.q_en)
+            if q_end <= q_start:
+                continue
+            if h.strand == 1:
+                r_start, r_end = h.r_st + (q_start - h.q_st), h.r_st + (q_end - h.q_st)
+            else:
+                r_start, r_end = h.r_en - (q_end - h.q_st), h.r_en - (q_start - h.q_st)
+            placements.append(Placement(h.ctg, max(r_start, h.r_st), min(r_end, h.r_en),
+                                        '+' if h.strand == 1 else '-', h.mlen / h.blen))
+        return placements
+
     def _search(self, seq: str) -> list[Placement]:
         placements = []
         for name, replicon in self._replicons.items():

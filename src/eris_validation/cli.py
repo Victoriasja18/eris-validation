@@ -2,6 +2,8 @@
 erisval: score eris's IS–CDS relations against a curated truth.
 
     erisval score --report R --cds C --reference REF --truth T --groups G -o OUTDIR [--reach-report ... --reach-cds ...]
+    erisval assign --report R --assembly A --assembly-gff GFF --loci-fasta L --reference REF --is-bed BED
+                   --groups G -o OUTDIR [--reach-report ...] [--edge-rule any_copy|own_copy ...]
     erisval check-truth --truth T --reference REF --groups G
     erisval check-is-db --db IS_n.mmi
     erisval combine -o results/metrics.tsv run1/metrics.tsv run2/metrics.tsv ...
@@ -12,8 +14,11 @@ from functools import cache
 from pathlib import Path
 
 import pandas as pd
+from Bio import SeqIO
 
-from eris_validation.eris_output import ErisOutputError, read_all_cds, read_called_genes, read_cds, read_flanks
+from eris_validation import assign
+from eris_validation.eris_output import (ErisOutputError, read_all_cds, read_assembly, read_called_genes,
+                                        read_called_genes_by_id, read_cds, read_flanks)
 from eris_validation.isoforms import read_groups
 from eris_validation.place import GenePlacer
 from eris_validation.score import Thresholds, score
@@ -47,6 +52,23 @@ def main(argv=None):
     for name, default in vars(Thresholds()).items():
         s.add_argument(f"--{name.replace('_', '-')}", type=type(default), default=default)
 
+    a = commands.add_parser('assign', help="assignment score: eris's flanks against its own nearest genes")
+    a.add_argument('--report', type=Path, required=True, help='eris _report.tsv')
+    a.add_argument('--assembly', type=Path, required=True, help='the assembly eris ran on (FASTA or GFA)')
+    a.add_argument('--assembly-gff', type=Path, required=True, help='eris _assembly.gff of the same run')
+    a.add_argument('--loci-fasta', type=Path, help="eris _loci.fasta, whose headers locate each locus; without "
+                                                   "it (or with an older header) 'undetected' is not computed")
+    a.add_argument('--reach-report', type=Path, help='_report.tsv of a larger --hops run, to tell budget misses')
+    a.add_argument('--reference', type=Path, required=True, help='reference genome FASTA')
+    a.add_argument('--is-bed', type=Path, required=True, help='truth IS copies, BED6')
+    a.add_argument('--groups', type=Path, required=True, help="isoform groups TSV (eris tests/isoform_groups.tsv)")
+    a.add_argument('--edge-rule', choices=assign.EDGE_RULES, action='append',
+                   help='which IS copies leave out the genes inside them (repeatable; default both)')
+    a.add_argument('--context', type=int, default=1000, help='bp of contig on each side when placing a locus')
+    a.add_argument('--label', action='append', default=[], metavar='KEY=VALUE',
+                   help='column added to metrics.tsv and details.tsv, e.g. genome=EC958 (repeatable)')
+    a.add_argument('-o', '--outdir', type=Path, required=True, help='one subfolder per edge rule is written here')
+
     c = commands.add_parser('check-truth', help='check a truth TSV against the schema and reference')
     c.add_argument('--truth', type=Path, required=True)
     c.add_argument('--reference', type=Path, required=True)
@@ -61,7 +83,7 @@ def main(argv=None):
 
     args = parser.parse_args(argv)
     try:
-        {'score': run_score, 'check-truth': run_check_truth, 'check-is-db': run_check_is_db,
+        {'score': run_score, 'assign': run_assign, 'check-truth': run_check_truth, 'check-is-db': run_check_is_db,
          'combine': run_combine}[args.command](args)
     except (TruthError, ErisOutputError) as e:
         sys.exit(f"erisval: {e}")
@@ -97,6 +119,42 @@ def run_score(args):
     result = score(truths, flanks, place, reach_flanks, th, called)
     write_tables(result, args.outdir, labels)
     print(summary(metrics(result), details(result)), file=sys.stderr)
+
+
+def run_assign(args):
+    labels = dict(label.split('=', 1) for label in args.label)
+    groups = read_groups(args.groups)
+    placer = GenePlacer(args.reference)
+    copies = assign.read_is_bed(args.is_bed, groups, reference_ids=placer.replicons)
+    lengths = {r.id: len(r.seq) for r in SeqIO.parse(args.reference, 'fasta')}
+    genes = {gene_id: placer.place(seq)
+             for gene_id, seq in read_called_genes_by_id(args.assembly_gff, args.assembly).items()}
+    flanks = read_flanks(args.report, groups)
+    reach_flanks = read_flanks(args.reach_report, groups) if args.reach_report else None
+
+    covered = None
+    loci = assign.read_loci(args.loci_fasta, groups) if args.loci_fasta else [None]
+    if all(locus is not None for locus in loci):
+        contigs = read_assembly(args.assembly)
+        placed = []
+        for locus in loci:
+            if locus.contig is None:  # stitched: no coordinates, so its own sequence, without context
+                placed.append((locus.group, placer.place_projected(locus.sequence, 0, len(locus.sequence))))
+                continue
+            contig = contigs[locus.contig]
+            a, b = max(0, locus.start - args.context), min(len(contig), locus.end + args.context)
+            placed.append((locus.group, placer.place_projected(contig[a:b], locus.start - a, locus.end - a)))
+        covered = assign.covered_copies(copies, placed)
+
+    for rule in args.edge_rule or assign.EDGE_RULES:
+        expected = assign.expected_relations(copies, genes, lengths, rule)
+        result = assign.assign(expected, copies, flanks, genes, reach_flanks, covered)
+        assign.write_tables(result, args.outdir / rule, labels | {'edge_rule': rule})
+        h = assign.headline(result)['both']
+        fmt = lambda v: 'NA' if v is None else f"{v:.3f}"
+        print(f"{rule:<9} precision {fmt(h['precision'])} recall {fmt(h['recall'])} f1 {fmt(h['f1'])} "
+              f"(overcall {h['overcall']}, undetected {'NA' if h['undetected'] is None else h['undetected']})",
+              file=sys.stderr)
 
 
 def summary(rows: list[dict], extra: list[dict]) -> str:
