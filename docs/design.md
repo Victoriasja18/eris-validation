@@ -10,8 +10,14 @@ precision, recall and F1 for side and distance, and a row-level table of every w
 with Snakemake. (Effect, i.e. disrupted, was scored until 2026-11-11 and is now left out as not a priority; the truth
 may still carry it.)
 
+Two scores answer two questions. The **curated score** (most of this document) asks "are these the right genes?"
+against curated RefSeq relations. The **assignment score** ([below](#assignment-score)) asks "did eris attach its own
+genes to the right side of the right IS?", with an answer key built from eris's own genes so that gene-calling errors
+cannot cause a mismatch.
+
 Terms are defined in [CONTEXT.md](../CONTEXT.md). Why the scorer lives here and not in eris:
-[ADR 0001](adr/0001-independent-scorer.md).
+[ADR 0001](adr/0001-independent-scorer.md). Why the assignment score's answer key comes from eris's own genes:
+[ADR 0002](adr/0002-answer-key-from-eris-genes.md).
 
 ## Inputs
 
@@ -24,7 +30,8 @@ Per assembly, one row of `config/samples.tsv`:
 | `assembly` | FASTA or GFA given to eris |
 | `reference` | complete reference genome FASTA, used to place eris genes |
 | `truth` | relation truth TSV, curated outside this repo (schema below) |
-| `replicons` | optional; limit the truth to these replicons (simulated EC958 GFA is chromosome-only) |
+| `replicons` | optional; limit the truth to these replicons (simulated EC958 GFA is chromosome-only); curated score only |
+| `is_bed` | truth IS copies for the assignment score: replicon, start, end, name, strand (BED6). Complete and real EC958 use `complete_ec958_IS.reanotated.sorted.bed`; simulated uses the chromosome-only `ec958_IS.reannotated.sorted.bed` |
 
 `config/config.yaml` holds everything that is not per assembly:
 
@@ -123,6 +130,101 @@ Per assembly in `<outdir>/<genome>/<assembly_type>/` (`outdir` in `config/config
 Recall is TP / (TP + FN) over truth relations; precision is TP_calls / (TP_calls + FP) over eris's first flanks (side)
 or the found relations (distance).
 
+## Assignment score
+
+Agreed 2026-11-17 by Victoria Sjalim with Claude (grilling, four rounds), from the handoff of 2026-11-13. Run by
+`erisval assign`, its own subcommand and Snakemake rule; it shares the eris runs with the curated score but not its
+truth.
+
+### Answer key
+
+1. **IS copies**: every row of `is_bed`, MITEs and fragments included. The group is the name with the copy suffix
+   stripped (`IS26_6` → `IS26`), mapped to its isoform group, or itself when it has none. Positions and strands come
+   from the BED, never from eris's IS ends, so an IS eris reads on the wrong strand cannot hide its own side errors.
+2. **Gene universe**: every gene in `_assembly.gff`, cut from the assembly and placed on the reference with
+   `GenePlacer`, on every replicon (not limited by the BED or `replicons`). Unplaceable genes are dropped; all equally
+   good placements are kept. Genes lying entirely inside an IS copy are dropped by the **edge rule**:
+   - `any_copy`: inside any IS copy, so a neighbouring IS's transposase is never expected;
+   - `own_copy`: inside the copy being judged only, which matches eris, whose flank walk reports every gene it meets.
+
+   Genes that only partly overlap an IS end always stay. Both rules are scored (`edge_rules` in `config.yaml`) until
+   one is chosen; see [Choosing the edge rule](#choosing-the-edge-rule).
+3. **Expected relations**: for each IS copy and side (read along the BED strand), the universe genes with the smallest
+   distance from that end, with no cap; negative when a gene crosses the end. Replicons are circular. Ties keep every
+   gene. Rows are merged by (group, side, gene ID), uniting their copies and distances, so a collapsed repeat of k
+   copies expects the set of nearest genes over all k. A gene equally near copies of two groups is expected for both.
+
+### Matching
+
+A reported flank matches an expected relation by **gene ID** only: no overlap or strand rule, because both sides come
+from the same pyfgs run. Gene IDs are keys and never parsed for coordinates. Check that `_assembly.gff` `ID=` equals the
+report's `gene_id` on the pinned eris.
+
+### Status and reason
+
+Precision is over first flanks (`first_flanks`); recall is over expected relations, found at any hop. Reasons are
+checked in this order:
+
+| status | reason | meaning |
+|---|---|---|
+| FP | `unplaceable` | the gene has no placement |
+| FP | `overcall` | the locus's group has no IS copy in the BED (IS-detection error) |
+| FP | `wrong_side` | an expected gene of this group, but for the other side |
+| FP | `wrong_IS` | an expected gene of another group |
+| FP | `not_nearest_gene` | placed, real group, but not the nearest eris gene on that side |
+| FN | `undetected` | no locus of the group covers that IS copy (IS-detection error) |
+| FN | `wrong_side` | a locus of the group reports it only on the other side |
+| FN | `wrong_IS` | only another group's locus reports it |
+| FN | `not_found` | `miss_cause` `budget` (the hops-20 run finds it on that side) or `not_reported` |
+
+`not_in_truth` and `not_called` cannot occur here. The hops-20 run only sets `miss_cause`, never the status.
+
+**Covers** (for `undetected` only): a locus's IS segment of its own group, placed on the reference, overlaps the copy
+by at least half of the shorter of the two. Segments come from the `_loci.fasta` header (see
+[Separate work](#separate-work)), which reads `>locus_id targets contig:start-end strand=±` for a local locus (0-based,
+half-open) and `>locus_id targets 123456+,123330-` (its contig path) for a stitched one:
+
+- a local locus is cut from the assembly with 1 kb of its contig on each side, placed, and only the IS part projected;
+- a stitched locus has no coordinates, so its `_loci.fasta` sequence itself is placed, without context.
+
+A segment that places equally well on several identical copies (e.g. 8 × IS26) covers all of them. Output from an eris
+whose header has no locus location (the older `path=` header) is still scored: `undetected` is not computed, those
+relations fall through to the later reasons, and the metrics carry `undetected = NA`, so headline recall is a lower
+bound.
+
+### Headline
+
+IS-detection errors are left out, so the numbers mean "assignment, given the IS was found":
+
+- precision = TP first flanks / (first flanks − `overcall`)
+- recall = TP / (expected relations − `undetected`)
+
+`details.tsv` also carries the `overcall` and `undetected` counts and the inclusive precision and recall.
+
+Distance is information only, not scored: `relations.tsv` carries `expected_distance` (smallest gap from any copy in
+the relation to the gene) and `eris_distance`, with no bands or error metrics, since the gap to a pyfgs gene measures
+gene calling again.
+
+### Outputs
+
+Per assembly and edge rule in `<outdir>/<genome>/<assembly_type>/assignment/<edge_rule>/`: `metrics.tsv`,
+`details.tsv`, `relations.tsv`, `side_confusion.tsv`, with the curated score's file names and columns where they
+apply (no `distance_confusion.tsv`). Combined in `<outdir>/assignment/metrics.tsv` and `details.tsv`, with
+`genome, assembly_type, edge_rule` columns.
+
+### Choosing the edge rule
+
+`own_copy` will likely score higher because it expects what eris reports, so the number does not decide. A comparison
+step lists the relations whose status differs between the two rules (mostly adjacent IS copies of different groups,
+e.g. a tandem IS600/ISEc52); read them on complete EC958 and decide whether a neighbouring IS's transposase should
+count as a flank. Then shorten `edge_rules` to one value.
+
+### Tests and sanity check
+
+Built test-first: one synthetic case per FP and FN reason, plus a shared-flank repeat, a circular-origin case and an
+adjacent-IS pair that tells the edge rules apart. On complete EC958 headline precision and recall should be about 0.95
+or higher; read every remaining error before trusting the fragmented assemblies.
+
 ## Layout
 
 ```
@@ -142,6 +244,10 @@ hand-written eris report containing known errors, whose P/R/F1 is worked out by 
 GitHub: `Victoriasja18/eris-validation`.
 
 ## Separate work
+
+- `eris` fork (branch `feat/loci-fasta-location`): put each locus's location in its `_loci.fasta` header, for the
+  assignment score's `undetected`: `contig:start-end strand=±` for a local locus, the contig path (`123456+,123330-`)
+  for a stitched one. Its own PR, then re-pin `eris.commit` in `config.yaml`.
 
 - `eris` fork: write an extra `_report.gff` holding only the CDS in `_report.tsv` (the full `_assembly.gff` stays).
   Its own PR, then merged into `eris-combined`. Not needed by the scorer.
