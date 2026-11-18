@@ -153,8 +153,8 @@ def run_assign(args):
         h = assign.headline(result)['both']
         fmt = lambda v: 'NA' if v is None else f"{v:.3f}"
         print(f"{rule:<9} precision {fmt(h['precision'])} recall {fmt(h['recall'])} f1 {fmt(h['f1'])} "
-              f"(overcall {h['overcall']}, undetected {'NA' if h['undetected'] is None else h['undetected']})",
-              file=sys.stderr)
+              f"(overcall {h['overcall']}, undetected {'NA' if h['undetected'] is None else h['undetected']}); "
+              f"distance band agreement {fmt(assign.distance_summary(result)['agreement'])}", file=sys.stderr)
 
 
 def summary(rows: list[dict], extra: list[dict]) -> str:

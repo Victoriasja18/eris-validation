@@ -6,8 +6,8 @@ import random
 
 import pytest
 
-from eris_validation.assign import (ISCopy, assign, covered_copies, expected_relations, headline, read_is_bed,
-                                    read_loci)
+from eris_validation.assign import (ISCopy, assign, covered_copies, distance_metrics, distance_summary,
+                                    expected_relations, headline, read_is_bed, read_loci)
 from eris_validation.eris_output import ErisOutputError, Flank
 from eris_validation.place import GenePlacer, Placement
 
@@ -190,6 +190,43 @@ def test_headline_leaves_is_detection_errors_out_and_details_keep_them():
     assert (both["TP"], both["FP"], both["overcall"], both["FN"], both["undetected"]) == (1, 2, 1, 3, 2)
     assert both["precision"] == pytest.approx(0.5) and both["recall"] == pytest.approx(0.5)
     assert both["precision_inclusive"] == pytest.approx(1 / 3) and both["recall_inclusive"] == pytest.approx(0.25)
+
+
+# Distance -----------------------------------------------------------------------------------------------------------
+# On a found relation the expected and reported gene are the same, so the distance error is only where eris puts the
+# IS end. Expected: IS26 upstream a 100 (near), IS26 downstream c 100 (near), ISX upstream d 200 (far).
+
+def test_a_found_relation_carries_both_bands_and_the_distance_error():
+    flanks = [flank("L1", "IS26", "upstream", "a", distance=100),
+              flank("L1", "IS26", "downstream", "c", distance=130),
+              flank("L3", "ISX", "upstream", "d", distance=120)]
+    result, _, _ = score(flanks)
+    found = {r["gene"]: r for r in result.rows if r["kind"] == "relation" and r["status"] == "TP"}
+    assert [(found[g]["expected_band"], found[g]["eris_band"], found[g]["distance_band_ok"],
+             found[g]["distance_error"]) for g in "acd"] == [("near", "near", True, 0), ("near", "near", True, 30),
+                                                             ("far", "near", False, 80)]
+
+
+def test_an_overlap_counts_as_distance_zero_and_band_overlapping():
+    g = genes(x=(900, 1100), c=(2100, 2500))
+    copies = [copy("IS26_1", 1000, 2000)]
+    expected = expected_relations(copies, g, LENGTHS, "any_copy")
+    f = Flank("L1", "IS26_x", "IS26", "upstream", "OVERLAPPING_START", "x", "ctg", 0, 0, "NONE")
+    row = next(r for r in assign(expected, copies, [f], g).rows if r["kind"] == "relation" and r["gene"] == "x")
+    assert (row["expected_band"], row["eris_band"], row["distance_error"]) == ("overlapping", "overlapping", 0)
+
+
+def test_distance_metrics_are_over_found_relations():
+    flanks = [flank("L1", "IS26", "upstream", "a", distance=100),
+              flank("L1", "IS26", "downstream", "c", distance=130),
+              flank("L3", "ISX", "upstream", "d", distance=120)]
+    result, _, _ = score(flanks)
+    d = distance_summary(result)
+    assert (d["n"], d["agreement"], d["median_abs_error"], d["max_abs_error"]) == (3, pytest.approx(2 / 3), 30, 80)
+    assert (d["within_10bp"], d["within_50bp"]) == (pytest.approx(1 / 3), pytest.approx(2 / 3))
+    near = next(r for r in distance_metrics(result) if r["class"] == "near")
+    # truth near: a, c (both eris near); eris near: a, c, d -> TP 2, FN 0, FP 1
+    assert (near["TP"], near["FN"], near["FP"]) == (2, 0, 1)
 
 
 # Inputs -------------------------------------------------------------------------------------------------------------

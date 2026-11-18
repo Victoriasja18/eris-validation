@@ -201,15 +201,23 @@ IS-detection errors are left out, so the numbers mean "assignment, given the IS 
 
 `details.tsv` also carries the `overcall` and `undetected` counts and the inclusive precision and recall.
 
-Distance is information only, not scored: `relations.tsv` carries `expected_distance` (smallest gap from any copy in
-the relation to the gene) and `eris_distance`, with no bands or error metrics, since the gap to a pyfgs gene measures
-gene calling again.
+### Distance
+
+Scored on found relations (revised 2026-11-18; first agreed as information only). On a found relation the expected
+gene and eris's reported gene are the same pyfgs gene, so the difference between `expected_distance` (smallest gap
+from any copy in the relation to the gene) and `eris_distance` is only where eris puts the IS end against the BED;
+gene calling cannot cause it. Each found relation gets `expected_band`, `eris_band` (overlapping, near ≤ 150 bp,
+far; an eris overlap context is overlapping), `distance_band_ok` and `distance_error` = |eris − max(0, expected)|,
+since eris reports an overlap as 0. `metrics.tsv` gets precision, recall and F1 per band; `details.tsv` gets band
+agreement and the median, max, within-10 bp and within-50 bp error. Multi-hop flanks on a graph carry the summed
+contig and link lengths, so their errors are larger.
 
 ### Outputs
 
 Per assembly and edge rule in `<outdir>/<genome>/<assembly_type>/assignment/<edge_rule>/`: `metrics.tsv`,
-`details.tsv`, `relations.tsv`, `side_confusion.tsv`, with the curated score's file names and columns where they
-apply (no `distance_confusion.tsv`). Combined in `<outdir>/assignment/metrics.tsv` and `details.tsv`, with
+`details.tsv`, `relations.tsv`, `side_confusion.tsv`, `distance_confusion.tsv`, with the curated score's file names
+and columns where they apply (`metrics.tsv` rows carry `dimension` = side or distance). Combined in
+`<outdir>/assignment/metrics.tsv` and `details.tsv`, with
 `genome, assembly_type, edge_rule` columns.
 
 ### Choosing the edge rule

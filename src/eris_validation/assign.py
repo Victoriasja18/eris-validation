@@ -9,6 +9,8 @@ matched to it by gene ID, so a gene-calling error appears on both sides and cann
 - Precision, over first flanks: TP, else FP `unplaceable`, `overcall`, `wrong_side`, `wrong_IS`, `not_nearest_gene`.
 - Recall, over expected relations, found at any hop: TP, else FN `undetected`, `wrong_side`, `wrong_IS`, `not_found`.
 - Headline precision and recall leave the IS-detection errors (`overcall`, `undetected`) out.
+- Distance, on found relations: the expected and reported gene are the same, so the error between the two distances
+  is only where eris puts the IS end. Scored in bands (overlapping, near, far) and as absolute error.
 
 See docs/design.md, "Assignment score".
 """
@@ -16,6 +18,7 @@ import re
 from collections import defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
+from statistics import median
 
 import pandas as pd
 from Bio import SeqIO
@@ -23,7 +26,7 @@ from Bio import SeqIO
 from eris_validation.eris_output import ErisOutputError, Flank
 from eris_validation.isoforms import group_of
 from eris_validation.place import Placement
-from eris_validation.score import first_flanks
+from eris_validation.score import Thresholds, band, first_flanks
 from eris_validation.tables import f1, ratio
 from eris_validation.truth import SIDES, TruthError
 
@@ -187,7 +190,7 @@ def covered_copies(copies: list[ISCopy], loci: list[tuple[str, list[Placement]]]
 
 def assign(expected: list[Expected], copies: list[ISCopy], flanks: list[Flank],
            genes: dict[str, list[Placement]], reach_flanks: list[Flank] | None = None,
-           covered: set[str] | None = None) -> AssignResult:
+           covered: set[str] | None = None, near: int = Thresholds.near) -> AssignResult:
     """
     Scores eris's flanks against the expected relations. `genes` holds every called gene by its report gene ID, with
     its placements (empty when it has none). `covered` holds the copies some locus of their group covers; None when
@@ -211,7 +214,12 @@ def assign(expected: list[Expected], copies: list[ISCopy], flanks: list[Flank],
         reported = [f for f in flanks if f.gene_id in e.genes]
         on_side = [f for f in reported if f.group == e.group and f.side == e.side]
         if on_side:
-            result.rows.append(_relation_row('TP', '', e, nearest(on_side), ''))
+            f = nearest(on_side)
+            row = _relation_row('TP', '', e, f, '')
+            row.update(expected_band=band(e.distance, near=near), eris_band=band(f.distance_bp, f.overlapping, near),
+                       distance_error=abs(f.distance_bp - max(0, e.distance)))  # eris reports an overlap as 0
+            row['distance_band_ok'] = row['expected_band'] == row['eris_band']
+            result.rows.append(row)
             continue
         cause = 'budget' if any((e.group, e.side, g) in reach for g in e.genes) else 'not_reported'
         other_side = [f for f in reported if f.group == e.group]
@@ -247,7 +255,8 @@ def assign(expected: list[Expected], copies: list[ISCopy], flanks: list[Flank],
 def _relation_row(status: str, reason: str, e: Expected, f: Flank | None, cause: str) -> dict:
     return {'kind': 'relation', 'status': status, 'reason': reason, 'group': e.group, 'side': e.side,
             'gene': ','.join(sorted(e.genes)), 'copies': ','.join(sorted(e.copies)), 'expected_distance': e.distance,
-            **_eris(f), 'eris_placement': '', 'miss_cause': cause}
+            **_eris(f), 'eris_placement': '', 'miss_cause': cause, 'expected_band': '', 'eris_band': '',
+            'distance_band_ok': None, 'distance_error': None}
 
 
 def _flank_row(status: str, reason: str, f: Flank, e: Expected | None, placements: list[Placement]) -> dict:
@@ -285,6 +294,43 @@ def headline(result: AssignResult) -> dict[str, dict]:
     return out
 
 
+BANDS = ('overlapping', 'near', 'far')
+
+
+def _found(result: AssignResult) -> list[dict]:
+    return [r for r in result.rows if r['kind'] == 'relation' and r['status'] == 'TP']
+
+
+def distance_confusion(result: AssignResult) -> pd.DataFrame:
+    """Expected band (rows) × eris band (columns), over the found relations."""
+    table = pd.DataFrame(0, index=pd.Index(BANDS, name='expected'), columns=pd.Index(BANDS, name='eris'))
+    for r in _found(result):
+        table.loc[r['expected_band'], r['eris_band']] += 1
+    return table
+
+
+def distance_metrics(result: AssignResult) -> list[dict]:
+    """Per band: TP, FN and FP from the band confusion, with precision, recall and F1."""
+    table, rows = distance_confusion(result), []
+    for b in BANDS:
+        tp = int(table.loc[b, b])
+        fn, fp = int(table.loc[b].sum()) - tp, int(table[b].sum()) - tp
+        p, r = ratio(tp, tp + fp), ratio(tp, tp + fn)
+        rows.append({'class': b, 'TP': tp, 'FN': fn, 'TP_calls': tp, 'FP': fp, 'precision': p, 'recall': r,
+                     'f1': f1(p, r)})
+    return rows
+
+
+def distance_summary(result: AssignResult) -> dict:
+    """Band agreement and absolute distance error over the found relations."""
+    found = _found(result)
+    errors = sorted(r['distance_error'] for r in found)
+    return {'n': len(found), 'agreement': ratio(sum(r['distance_band_ok'] for r in found), len(found)),
+            'median_abs_error': median(errors) if errors else None, 'max_abs_error': max(errors, default=None),
+            'within_10bp': ratio(sum(e <= 10 for e in errors), len(errors)),
+            'within_50bp': ratio(sum(e <= 50 for e in errors), len(errors))}
+
+
 def confusion(result: AssignResult) -> pd.DataFrame:
     """Expected side (rows, plus no_expected for false flanks) × the side eris reports it on (columns)."""
     pairs = []
@@ -313,13 +359,17 @@ def details(result: AssignResult) -> list[dict]:
     both = headline(result)['both']
     for metric in ('overcall', 'undetected', 'precision_inclusive', 'recall_inclusive'):
         rows.append({'metric': metric, 'value': both[metric]})
+    for metric, value in distance_summary(result).items():
+        rows.append({'metric': f"distance_{metric}", 'value': value})
     return rows
 
 
 def write_tables(result: AssignResult, outdir: Path, labels: dict[str, str] | None = None):
     outdir.mkdir(parents=True, exist_ok=True)
     confusion(result).to_csv(outdir / "side_confusion.tsv", sep='\t')
-    metric_rows = [{'class': side, **values} for side, values in headline(result).items()]
+    distance_confusion(result).to_csv(outdir / "distance_confusion.tsv", sep='\t')
+    metric_rows = ([{'dimension': 'side', 'class': side, **values} for side, values in headline(result).items()] +
+                   [{'dimension': 'distance', **row} for row in distance_metrics(result)])
     for name, rows in (('metrics', metric_rows), ('details', details(result))):
         table = pd.DataFrame(rows).round(3)
         for i, (key, value) in enumerate((labels or {}).items()):
