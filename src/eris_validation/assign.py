@@ -4,8 +4,10 @@ every run from the truth IS copies (a BED) and every gene eris called, placed on
 matched to it by gene ID, so a gene-calling error appears on both sides and cannot cause a mismatch.
 
 - Expected relations: for each IS copy and side (read along the BED strand), the nearest placed eris gene(s), on a
-  circular replicon. Genes lying entirely inside an IS copy are left out: inside any copy (`any_copy`) or inside the
-  copy being judged only (`own_copy`). Rows are merged by (isoform group, side, gene ID).
+  circular replicon. Genes lying entirely inside any IS copy are left out, so the expected gene is the first one beyond
+  a neighbouring IS. When the IS has a neighbouring IS copy nearer than that gene, the nearest gene inside the
+  neighbour (its transposase) is also accepted: reporting either finds the relation. Rows are merged by (isoform
+  group, side, gene ID).
 - Precision, over first flanks: TP, else FP `unplaceable`, `overcall`, `wrong_side`, `wrong_IS`, `not_nearest_gene`.
 - Recall, over expected relations, found at any hop: TP, else FN `undetected`, `wrong_side`, `wrong_IS`, `not_found`.
 - Headline precision and recall leave the IS-detection errors (`overcall`, `undetected`) out.
@@ -30,7 +32,6 @@ from eris_validation.score import BANDS, Thresholds, band, first_flanks
 from eris_validation.tables import f1, ratio
 from eris_validation.truth import SIDES, TruthError
 
-EDGE_RULES = ('any_copy', 'own_copy')
 LOCAL = re.compile(r'^(\S+):(\d+)-(\d+)$')  # 'contig:start-end' in a _loci.fasta header
 PATH = re.compile(r'^\S+[+-](,\S+[+-])*$')  # '123456+,123330-'
 Key = tuple[str, str, str]  # (isoform group, side, gene ID)
@@ -57,6 +58,15 @@ class Expected:
     genes: set[str]
     copies: set[str]
     distance: int  # smallest gap from any of its copies; negative when a gene crosses that end
+    # Genes inside a neighbouring IS copy that lies nearer than `genes`, with their distance: also accepted
+    neighbours: dict[str, int] = field(default_factory=dict)
+
+    @property
+    def accepted(self) -> set[str]:
+        return self.genes | self.neighbours.keys()
+
+    def distance_of(self, gene_id: str) -> int:
+        return self.neighbours.get(gene_id, self.distance)
 
 
 @dataclass(frozen=True)
@@ -122,15 +132,14 @@ def read_loci(path: Path, groups: dict[str, str]) -> list[LocusSegment | None]:
 
 # Answer key -----------------------------------------------------------------------------------------------------------
 
-def expected_relations(copies: list[ISCopy], genes: dict[str, list[Placement]], lengths: dict[str, int],
-                       edge_rule: str) -> list[Expected]:
+def expected_relations(copies: list[ISCopy], genes: dict[str, list[Placement]],
+                       lengths: dict[str, int]) -> list[Expected]:
     """
-    The nearest placed gene(s) on each side of each copy. A gene crossing an end has a negative distance; all genes
-    crossing or touching an end tie at distance 0, as eris reports an overlap as 0. Relations of one group and side
-    that share a gene are merged, uniting their genes and copies.
+    The nearest placed gene(s) on each side of each copy, skipping genes inside any IS copy. A gene crossing an end has
+    a negative distance; all genes crossing or touching an end tie at distance 0, as eris reports an overlap as 0.
+    When a neighbouring IS copy lies at least as near, the nearest gene(s) inside it are kept as `neighbours`, also
+    accepted. Relations of one group and side that share a gene are merged, uniting their genes, neighbours and copies.
     """
-    if edge_rule not in EDGE_RULES:
-        raise ValueError(f"unknown edge rule {edge_rule!r}")
     by_replicon = defaultdict(list)
     for c in copies:
         by_replicon[c.replicon].append(c)
@@ -144,27 +153,36 @@ def expected_relations(copies: list[ISCopy], genes: dict[str, list[Placement]], 
     expected: list[Expected] = []
     for c in copies:
         length = lengths[c.replicon]
-        nearest = {'left': {}, 'right': {}}  # gene ID -> distance
+        # gene ID -> distance, for genes outside every copy and for genes inside a neighbouring copy
+        outside, neighbour = {'left': {}, 'right': {}}, {'left': {}, 'right': {}}
         for gene_id, p in placed:
-            if p.replicon != c.replicon or inside(p, c) or (edge_rule == 'any_copy' and in_any[gene_id, p]):
+            if p.replicon != c.replicon or inside(p, c):
                 continue
+            nearest = neighbour if in_any[gene_id, p] else outside
             left = c.start - p.end if p.start < c.start else c.start + length - p.end
             right = p.start - c.end if p.end > c.end else length - c.end + p.start
             for end, d in (('left', left), ('right', right)):
                 nearest[end][gene_id] = min(d, nearest[end].get(gene_id, d))
-        for end, distances in nearest.items():
+        for end, distances in outside.items():
             if not distances:
                 continue
             best = min(max(d, 0) for d in distances.values())
             side = ('upstream' if end == 'left' else 'downstream') if c.strand == '+' else \
                 ('downstream' if end == 'left' else 'upstream')
             tied = {gene_id: d for gene_id, d in distances.items() if max(d, 0) == best}
-            new = Expected(c.group, side, set(tied), {c.name}, min(tied.values()))
+            near_nb = {g: d for g, d in neighbour[end].items() if g not in tied}
+            nb_best = min((max(d, 0) for d in near_nb.values()), default=None)
+            neighbours = {g: d for g, d in near_nb.items() if max(d, 0) == nb_best} \
+                if nb_best is not None and nb_best <= best else {}
+            new = Expected(c.group, side, set(tied), {c.name}, min(tied.values()), neighbours)
             for e in [e for e in expected if e.group == c.group and e.side == side and e.genes & new.genes]:
                 expected.remove(e)
                 new.genes |= e.genes
                 new.copies |= e.copies
                 new.distance = min(new.distance, e.distance)
+                for g, d in e.neighbours.items():
+                    new.neighbours[g] = min(d, new.neighbours.get(g, d))
+            new.neighbours = {g: d for g, d in new.neighbours.items() if g not in new.genes}
             expected.append(new)
     return expected
 
@@ -200,7 +218,7 @@ def assign(expected: list[Expected], copies: list[ISCopy], flanks: list[Flank],
     if missing:
         raise ErisOutputError(f"reported gene(s) not among the called genes: {', '.join(missing[:5])}")
     bed_groups = {c.group for c in copies}
-    by_key: dict[Key, Expected] = {(e.group, e.side, g): e for e in expected for g in e.genes}
+    by_key: dict[Key, Expected] = {(e.group, e.side, g): e for e in expected for g in e.accepted}
     groups_of_gene = defaultdict(set)
     for g, _, gene_id in by_key:
         groups_of_gene[gene_id].add(g)
@@ -211,17 +229,19 @@ def assign(expected: list[Expected], copies: list[ISCopy], flanks: list[Flank],
         return min(fs, key=lambda f: (f.hops, f.distance_bp), default=None)
 
     for e in expected:
-        reported = [f for f in flanks if f.gene_id in e.genes]
+        reported = [f for f in flanks if f.gene_id in e.accepted]
         on_side = [f for f in reported if f.group == e.group and f.side == e.side]
         if on_side:
             f = nearest(on_side)
             row = _relation_row('TP', '', e, f, '')
-            row.update(expected_band=band(e.distance, near=near), eris_band=band(f.distance_bp, f.overlapping, near),
-                       distance_error=abs(f.distance_bp - max(0, e.distance)))  # eris reports an overlap as 0
+            d = e.distance_of(f.gene_id)  # a neighbour's own distance when eris reports the neighbouring IS's gene
+            row.update(expected_distance=d, via_neighbour=f.gene_id not in e.genes,
+                       expected_band=band(d, near=near), eris_band=band(f.distance_bp, f.overlapping, near),
+                       distance_error=abs(f.distance_bp - max(0, d)))  # eris reports an overlap as 0
             row['distance_band_ok'] = row['expected_band'] == row['eris_band']
             result.rows.append(row)
             continue
-        cause = 'budget' if any((e.group, e.side, g) in reach for g in e.genes) else 'not_reported'
+        cause = 'budget' if any((e.group, e.side, g) in reach for g in e.accepted) else 'not_reported'
         other_side = [f for f in reported if f.group == e.group]
         other_is = [f for f in reported if f.group != e.group]
         if covered is not None and not e.copies & covered:
@@ -254,8 +274,8 @@ def assign(expected: list[Expected], copies: list[ISCopy], flanks: list[Flank],
 
 def _relation_row(status: str, reason: str, e: Expected, f: Flank | None, cause: str) -> dict:
     return {'kind': 'relation', 'status': status, 'reason': reason, 'group': e.group, 'side': e.side,
-            'gene': ','.join(sorted(e.genes)), 'copies': ','.join(sorted(e.copies)), 'expected_distance': e.distance,
-            **_eris(f), 'eris_placement': '', 'miss_cause': cause, 'expected_band': '', 'eris_band': '',
+            'gene': ','.join(sorted(e.genes)), 'neighbour_genes': ','.join(sorted(e.neighbours)),
+            'copies': ','.join(sorted(e.copies)), 'expected_distance': e.distance, 'via_neighbour': None, **_eris(f), 'eris_placement': '', 'miss_cause': cause, 'expected_band': '', 'eris_band': '',
             'distance_band_ok': None, 'distance_error': None}
 
 
@@ -263,7 +283,7 @@ def _flank_row(status: str, reason: str, f: Flank, e: Expected | None, placement
     p = placements[0] if placements else None
     return {'kind': 'flank', 'status': status, 'reason': reason, 'group': f.group, 'side': f.side,
             'gene': f.gene_id, 'copies': ','.join(sorted(e.copies)) if e else '',
-            'expected_distance': e.distance if e else None, **_eris(f),
+            'expected_distance': e.distance_of(f.gene_id) if e else None, **_eris(f),
             'eris_placement': f"{p.replicon}:{p.start}-{p.end}({p.strand})" if p else '', 'miss_cause': ''}
 
 
@@ -354,6 +374,7 @@ def details(result: AssignResult) -> list[dict]:
                          'value': sum(r['kind'] == kind and r['reason'] == reason for r in result.rows)})
     for cause in ('budget', 'not_reported'):
         rows.append({'metric': f"miss_{cause}", 'value': sum(r['miss_cause'] == cause for r in result.rows)})
+    rows.append({'metric': 'found_via_neighbour', 'value': sum(bool(r.get('via_neighbour')) for r in _found(result))})
     both = headline(result)['both']
     for metric in ('overcall', 'undetected', 'precision_inclusive', 'recall_inclusive'):
         rows.append({'metric': metric, 'value': both[metric]})

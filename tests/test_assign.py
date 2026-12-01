@@ -39,21 +39,21 @@ def relation_of(expected, group, side, gene):
 
 def test_the_nearest_gene_on_each_side_is_read_along_the_copy_s_strand():
     g = genes(a=(500, 900), b=(100, 400), c=(2100, 2500))
-    plus = expected_relations([copy("IS26_1", 1000, 2000, "+")], g, LENGTHS, "any_copy")
-    minus = expected_relations([copy("IS26_1", 1000, 2000, "-")], g, LENGTHS, "any_copy")
+    plus = expected_relations([copy("IS26_1", 1000, 2000, "+")], g, LENGTHS)
+    minus = expected_relations([copy("IS26_1", 1000, 2000, "-")], g, LENGTHS)
     assert key_set(plus) == {("IS26", "upstream", "a"): 100, ("IS26", "downstream", "c"): 100}
     assert key_set(minus) == {("IS26", "downstream", "a"): 100, ("IS26", "upstream", "c"): 100}
 
 
 def test_a_gene_crossing_an_end_is_nearest_with_a_negative_distance():
     g = genes(x=(900, 1100), a=(500, 990), c=(2100, 2500))
-    assert key_set(expected_relations([copy("IS26_1", 1000, 2000)], g, LENGTHS, "any_copy"))[
+    assert key_set(expected_relations([copy("IS26_1", 1000, 2000)], g, LENGTHS))[
                ("IS26", "upstream", "x")] == -100
 
 
 def test_genes_at_the_same_distance_form_one_relation_that_any_of_them_finds():
     g = genes(a=(500, 900), b=(500, 900), c=(2100, 2500))
-    expected = expected_relations([copy("IS26_1", 1000, 2000)], g, LENGTHS, "any_copy")
+    expected = expected_relations([copy("IS26_1", 1000, 2000)], g, LENGTHS)
     assert [e.genes for e in expected if e.side == "upstream"] == [{"a", "b"}]
     result = assign(expected, [copy("IS26_1", 1000, 2000)], [flank("L1", "IS26", "upstream", "b")], g)
     upstream = [r for r in result.rows if r["kind"] == "relation" and r["side"] == "upstream"]
@@ -63,53 +63,67 @@ def test_genes_at_the_same_distance_form_one_relation_that_any_of_them_finds():
 def test_a_gene_tied_on_two_copies_joins_their_relations():
     # Identical transposases t1, t2 each place on both copies' left ends, so both copies expect {t1, t2}
     g = genes(t1=[(500, 900), (4500, 4900)], t2=[(500, 900), (4500, 4900)], c=(2100, 2500), d=(6100, 6500))
-    expected = expected_relations([copy("IS26_1", 1000, 2000), copy("IS26_2", 5000, 6000)], g, LENGTHS, "any_copy")
+    expected = expected_relations([copy("IS26_1", 1000, 2000), copy("IS26_2", 5000, 6000)], g, LENGTHS)
     upstream = [e for e in expected if e.side == "upstream"]
     assert len(upstream) == 1 and upstream[0].genes == {"t1", "t2"} and upstream[0].copies == {"IS26_1", "IS26_2"}
 
 
 def test_the_search_wraps_across_the_origin_of_a_circular_replicon():
     g = genes(gw=(100, 250), h=(8000, 8500))
-    assert key_set(expected_relations([copy("IS5_1", 9500, 9900)], g, LENGTHS, "any_copy")) == {
+    assert key_set(expected_relations([copy("IS5_1", 9500, 9900)], g, LENGTHS)) == {
         ("IS5", "downstream", "gw"): 200, ("IS5", "upstream", "h"): 1000}
 
 
 def test_a_gene_with_several_places_is_expected_where_one_of_them_is_nearest():
     g = genes(p=[(7000, 7500), (2100, 2300)], c=(2400, 2600), a=(500, 900))
-    assert ("IS26", "downstream", "p") in key_set(expected_relations([copy("IS26_1", 1000, 2000)], g, LENGTHS,
-                                                                     "any_copy"))
+    assert ("IS26", "downstream", "p") in key_set(expected_relations([copy("IS26_1", 1000, 2000)], g, LENGTHS))
 
 
 def test_two_copies_flanked_by_the_same_gene_on_the_same_side_give_one_relation():
     # IS26_1 (+) reads m downstream on its right; IS26_2 (-) reads m downstream on its left
     g = genes(m=(2200, 2800), a=(500, 900), z=(4500, 4900))
-    expected = expected_relations([copy("IS26_1", 1000, 2000, "+"), copy("IS26_2", 3000, 4000, "-")], g, LENGTHS,
-                                  "any_copy")
+    expected = expected_relations([copy("IS26_1", 1000, 2000, "+"), copy("IS26_2", 3000, 4000, "-")], g, LENGTHS)
     relation = relation_of(expected, "IS26", "downstream", "m")
     assert relation.copies == {"IS26_1", "IS26_2"} and relation.distance == 200
 
 
 def test_a_copy_s_own_transposase_is_never_expected():
     g = genes(t=(1100, 1900), a=(500, 900), c=(2100, 2500))
-    for rule in ("any_copy", "own_copy"):
-        assert "t" not in key_set(expected_relations([copy("IS26_1", 1000, 2000)], g, LENGTHS, rule))
+    expected = expected_relations([copy("IS26_1", 1000, 2000)], g, LENGTHS)
+    assert all("t" not in e.accepted for e in expected)
 
 
-def test_the_edge_rule_decides_whether_a_neighbouring_is_s_transposase_is_expected():
+def test_a_neighbouring_is_s_transposase_is_accepted_beside_the_gene_beyond_it():
     copies = [copy("IS26_1", 1000, 2000, "+"), copy("ISX_1", 2000, 2800, "-")]
     g = genes(t=(2100, 2700), d=(3000, 3500), a=(500, 900))
-    any_copy = key_set(expected_relations(copies, g, LENGTHS, "any_copy"))
-    own_copy = key_set(expected_relations(copies, g, LENGTHS, "own_copy"))
-    assert ("IS26", "downstream", "d") in any_copy and ("IS26", "downstream", "t") not in any_copy
-    assert ("IS26", "downstream", "t") in own_copy and ("IS26", "downstream", "d") not in own_copy
-    assert ("ISX", "upstream", "d") in any_copy and ("ISX", "upstream", "d") in own_copy
+    expected = expected_relations(copies, g, LENGTHS)
+    down = relation_of(expected, "IS26", "downstream", "d")
+    assert down.genes == {"d"} and down.neighbours == {"t": 100} and down.distance == 1000
+    assert relation_of(expected, "ISX", "upstream", "d").neighbours == {}  # no IS between ISX and d
+
+
+def test_reporting_the_neighbouring_is_s_gene_finds_the_relation_at_its_own_distance():
+    copies = [copy("IS26_1", 1000, 2000, "+"), copy("ISX_1", 2000, 2800, "-")]
+    g = genes(t=(2100, 2700), d=(3000, 3500), a=(500, 900))
+    result = assign(expected_relations(copies, g, LENGTHS), copies,
+                    [flank("L1", "IS26", "downstream", "t", distance=100)], g)
+    row = next(r for r in result.rows if r["kind"] == "relation" and r["group"] == "IS26" and r["side"] == "downstream")
+    assert (row["status"], row["via_neighbour"], row["expected_distance"], row["distance_error"]) == ("TP", True, 100, 0)
+    first = next(r for r in result.rows if r["kind"] == "flank")
+    assert (first["status"], first["reason"]) == ("TP", "")
+
+
+def test_a_neighbouring_is_farther_than_the_gene_beyond_it_adds_nothing():
+    copies = [copy("IS26_1", 1000, 2000, "+"), copy("ISX_1", 2500, 3000, "-")]
+    g = genes(c=(2100, 2400), t=(2600, 2900), a=(500, 900))
+    assert relation_of(expected_relations(copies, g, LENGTHS), "IS26", "downstream", "c").neighbours == {}
 
 
 # Scoring ------------------------------------------------------------------------------------------------------------
 # One IS26 copy with a upstream and c downstream; one ISX copy (-) with d upstream (right) and e downstream (left).
 COPIES = [copy("IS26_1", 1000, 2000, "+"), copy("ISX_1", 6000, 7000, "-")]
 GENES = genes(a=(500, 900), c=(2100, 2500), n=(2600, 2900), d=(7200, 7600), e=(5500, 5900)) | {"z": []}
-EXPECTED = expected_relations(COPIES, GENES, LENGTHS, "any_copy")
+EXPECTED = expected_relations(COPIES, GENES, LENGTHS)
 
 
 def flank(locus, group, side, gene, hops=0, distance=10):
@@ -210,7 +224,7 @@ def test_a_found_relation_carries_both_bands_and_the_distance_error():
 def test_an_overlap_counts_as_distance_zero_and_band_overlapping():
     g = genes(x=(900, 1100), c=(2100, 2500))
     copies = [copy("IS26_1", 1000, 2000)]
-    expected = expected_relations(copies, g, LENGTHS, "any_copy")
+    expected = expected_relations(copies, g, LENGTHS)
     f = Flank("L1", "IS26_x", "IS26", "upstream", "OVERLAPPING_START", "x", "ctg", 0, 0, "NONE")
     row = next(r for r in assign(expected, copies, [f], g).rows if r["kind"] == "relation" and r["gene"] == "x")
     assert (row["expected_band"], row["eris_band"], row["distance_error"]) == ("overlapping", "overlapping", 0)

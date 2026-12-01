@@ -3,7 +3,7 @@ erisval: score eris's IS–CDS relations against a curated truth.
 
     erisval score --report R --cds C --reference REF --truth T --groups G -o OUTDIR [--reach-report ... --reach-cds ...]
     erisval assign --report R --assembly A --assembly-gff GFF --loci-fasta L --reference REF --is-bed BED
-                   --groups G -o OUTDIR [--reach-report ...] [--edge-rule any_copy|own_copy ...]
+                   --groups G -o OUTDIR [--reach-report ...]
     erisval check-truth --truth T --reference REF --groups G
     erisval check-is-db --db IS_n.mmi
     erisval combine -o results/metrics.tsv run1/metrics.tsv run2/metrics.tsv ...
@@ -62,12 +62,10 @@ def main(argv=None):
     a.add_argument('--reference', type=Path, required=True, help='reference genome FASTA')
     a.add_argument('--is-bed', type=Path, required=True, help='truth IS copies, BED6')
     a.add_argument('--groups', type=Path, required=True, help="isoform groups TSV (eris tests/isoform_groups.tsv)")
-    a.add_argument('--edge-rule', choices=assign.EDGE_RULES, action='append',
-                   help='which IS copies leave out the genes inside them (repeatable; default both)')
     a.add_argument('--context', type=int, default=1000, help='bp of contig on each side when placing a locus')
     a.add_argument('--label', action='append', default=[], metavar='KEY=VALUE',
                    help='column added to metrics.tsv and details.tsv, e.g. genome=EC958 (repeatable)')
-    a.add_argument('-o', '--outdir', type=Path, required=True, help='one subfolder per edge rule is written here')
+    a.add_argument('-o', '--outdir', type=Path, required=True, help='output folder')
 
     c = commands.add_parser('check-truth', help='check a truth TSV against the schema and reference')
     c.add_argument('--truth', type=Path, required=True)
@@ -146,15 +144,14 @@ def run_assign(args):
             placed.append((locus.group, placer.place_projected(contig[a:b], locus.start - a, locus.end - a)))
         covered = assign.covered_copies(copies, placed)
 
-    for rule in args.edge_rule or assign.EDGE_RULES:
-        expected = assign.expected_relations(copies, genes, lengths, rule)
-        result = assign.assign(expected, copies, flanks, genes, reach_flanks, covered)
-        assign.write_tables(result, args.outdir / rule, labels | {'edge_rule': rule})
-        h = assign.headline(result)['both']
-        fmt = lambda v: 'NA' if v is None else f"{v:.3f}"
-        print(f"{rule:<9} precision {fmt(h['precision'])} recall {fmt(h['recall'])} f1 {fmt(h['f1'])} "
-              f"(overcall {h['overcall']}, undetected {'NA' if h['undetected'] is None else h['undetected']}); "
-              f"distance band agreement {fmt(assign.distance_summary(result)['agreement'])}", file=sys.stderr)
+    expected = assign.expected_relations(copies, genes, lengths)
+    result = assign.assign(expected, copies, flanks, genes, reach_flanks, covered)
+    assign.write_tables(result, args.outdir, labels)
+    h = assign.headline(result)['both']
+    fmt = lambda v: 'NA' if v is None else f"{v:.3f}"
+    print(f"precision {fmt(h['precision'])} recall {fmt(h['recall'])} f1 {fmt(h['f1'])} "
+          f"(overcall {h['overcall']}, undetected {'NA' if h['undetected'] is None else h['undetected']}); "
+          f"distance band agreement {fmt(assign.distance_summary(result)['agreement'])}", file=sys.stderr)
 
 
 def summary(rows: list[dict], extra: list[dict]) -> str:

@@ -143,16 +143,17 @@ truth.
    from the BED, never from eris's IS ends, so an IS eris reads on the wrong strand cannot hide its own side errors.
 2. **Gene universe**: every gene in `_assembly.gff`, cut from the assembly and placed on the reference with
    `GenePlacer`, on every replicon (not limited by the BED or `replicons`). Unplaceable genes are dropped; all equally
-   good placements are kept. Genes lying entirely inside an IS copy are dropped by the **edge rule**:
-   - `any_copy`: inside any IS copy, so a neighbouring IS's transposase is never expected;
-   - `own_copy`: inside the copy being judged only, which matches eris, whose flank walk reports every gene it meets.
-
-   Genes that only partly overlap an IS end always stay. Both rules are scored (`edge_rules` in `config.yaml`) until
-   one is chosen; see [Choosing the edge rule](#choosing-the-edge-rule).
+   good placements are kept. Genes lying entirely inside any IS copy are dropped, so a neighbouring IS's transposase
+   is not the expected gene. Genes that only partly overlap an IS end always stay.
 3. **Expected relations**: for each IS copy and side (read along the BED strand), the universe genes with the smallest
    distance from that end, with no cap; negative when a gene crosses the end. Replicons are circular. Ties keep every
    gene. Rows are merged by (group, side, gene ID), uniting their copies and distances, so a collapsed repeat of k
    copies expects the set of nearest genes over all k. A gene equally near copies of two groups is expected for both.
+4. **Neighbour genes** (decided 2026-12-02, replacing the `any_copy` / `own_copy` edge rules): when another IS copy
+   lies at least as near on that side as the expected gene, the nearest gene(s) inside it are kept on the relation as
+   `neighbour_genes` and also accepted. eris's flank walk reports every gene it meets, so reporting the neighbour's
+   transposase is a TP (`via_neighbour`), its distance scored against that gene's own distance; reporting the gene
+   beyond the neighbour is a TP too. `details.tsv` counts `found_via_neighbour`.
 
 ### Matching
 
@@ -214,18 +215,11 @@ contig and link lengths, so their errors are larger.
 
 ### Outputs
 
-Per assembly and edge rule in `<outdir>/<genome>/<assembly_type>/assignment/<edge_rule>/`: `metrics.tsv`,
+Per assembly in `<outdir>/<genome>/<assembly_type>/assignment/`: `metrics.tsv`,
 `details.tsv`, `relations.tsv`, `side_confusion.tsv`, `distance_confusion.tsv`, with the curated score's file names
 and columns where they apply (`metrics.tsv` rows carry `dimension` = side or distance). Combined in
 `<outdir>/assignment/metrics.tsv` and `details.tsv`, with
-`genome, assembly_type, edge_rule` columns.
-
-### Choosing the edge rule
-
-`own_copy` will likely score higher because it expects what eris reports, so the number does not decide. A comparison
-step lists the relations whose status differs between the two rules (mostly adjacent IS copies of different groups,
-e.g. a tandem IS600/ISEc52); read them on complete EC958 and decide whether a neighbouring IS's transposase should
-count as a flank. Then shorten `edge_rules` to one value.
+`genome, assembly_type` columns.
 
 ### Tests and sanity check
 

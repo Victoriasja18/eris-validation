@@ -27,9 +27,13 @@ _Avoid_: truth relation (that is the curated score's)
 
 **Gene universe**:
 Every gene eris called (`_assembly.gff`) that places on the reference, at all its equally good placements, minus genes
-lying entirely inside an IS copy. Which copies exclude a gene is the **edge rule**: `any_copy` (inside any IS copy,
-so a neighbouring IS's transposase is never expected) or `own_copy` (inside the copy being judged only). Genes that
-only partly overlap an IS end always stay.
+lying entirely inside any IS copy, so the expected gene is the first one beyond a neighbouring IS. Genes that only
+partly overlap an IS end always stay.
+
+**Neighbour gene**:
+When an IS copy has a neighbouring IS copy at least as near as its expected gene, the nearest gene inside that
+neighbour (usually its transposase). Also accepted: eris reporting it finds the relation, scored at its own distance.
+_Avoid_: edge rule, `any_copy`, `own_copy` (the two rules this replaced, 2026-12-02)
 
 **Truth relation**:
 One CDS on one side of one IS in the reference, with its distance and effect, used by the **curated score**. Always
