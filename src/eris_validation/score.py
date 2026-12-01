@@ -50,10 +50,18 @@ class Result:
     truth_total: dict[str, int] = field(default_factory=dict)
 
 
+# Far is split at these upper edges (bp, inclusive); its first band starts just above `near`
+FAR_BANDS = ((300, 'far_151-300'), (500, 'far_301-500'))
+FAR_REST = 'far_over_500'
+BANDS = ('overlapping', 'near', *(name for _, name in FAR_BANDS), FAR_REST)
+
+
 def band(distance: int, overlapping: bool = False, near: int = Thresholds.near) -> str:
     if overlapping or distance < 0:
         return 'overlapping'
-    return 'near' if distance <= near else 'far'
+    if distance <= near:
+        return 'near'
+    return next((name for edge, name in FAR_BANDS if distance <= edge), FAR_REST)
 
 
 def first_flanks(flanks: list[Flank]) -> list[Flank]:

@@ -65,7 +65,7 @@ uv run erisval score --report run_report.tsv --cds run_cds.fna --reference ref.f
 
 | file | content |
 |---|---|
-| `metrics.tsv` | the quick summary: `genome, assembly_type, dimension, class, TP, FN, TP_calls, FP, precision, recall, f1`, one row per class (side: upstream/downstream/both; distance: overlapping/near/far) |
+| `metrics.tsv` | the quick summary: `genome, assembly_type, dimension, class, TP, FN, TP_calls, FP, precision, recall, f1`, one row per class (side: upstream/downstream/both; distance: overlapping/near/far_151-300/far_301-500/far_over_500) |
 | `details.tsv` | further statistics, `dimension, class, metric, value`: pooled recall, wrong-side, wrong-IS and miss counts, unplaceable genes, distance band agreement and errors |
 | `relations.tsv` | one row per truth relation (`TP`, `FN`) and per false first flank (`FP`), with a `reason` for FN and FP (FN: `wrong_side`, `wrong_IS`, `not_found`; FP: `unplaceable`, `wrong_side`, `wrong_IS`, `not_in_truth`), both distances and effects (unscored), `distance_band_ok`, `distance_error`, `nucleotide_ok` and, for FN, `miss_cause` (`budget`, `not_reported`, `not_called`) |
 | `side_confusion.tsv` | truth side × eris side |

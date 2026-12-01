@@ -204,7 +204,7 @@ def test_a_found_relation_carries_both_bands_and_the_distance_error():
     found = {r["gene"]: r for r in result.rows if r["kind"] == "relation" and r["status"] == "TP"}
     assert [(found[g]["expected_band"], found[g]["eris_band"], found[g]["distance_band_ok"],
              found[g]["distance_error"]) for g in "acd"] == [("near", "near", True, 0), ("near", "near", True, 30),
-                                                             ("far", "near", False, 80)]
+                                                             ("far_151-300", "near", False, 80)]
 
 
 def test_an_overlap_counts_as_distance_zero_and_band_overlapping():

@@ -21,6 +21,6 @@ threads: 4
 
 # Scoring thresholds (same as eris's own relation benchmark)
 min_overlap: 0.5       # of the shorter of the eris gene and the truth CDS
-near: 150              # bp; distance bands are overlapping / near (0 to near) / far
+near: 150              # bp; distance bands are overlapping / near (0 to near) / far_151-300 / far_301-500 / far_over_500; keep below 300
 min_identity: 0.99     # nucleotide check
 min_cds_coverage: 0.8  # nucleotide check

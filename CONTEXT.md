@@ -83,7 +83,7 @@ misnamed the IS or found a real neighbouring IS is judged per case.
 An eris gene that cannot be aligned to the reference, so it can match no truth relation.
 
 **Distance band**:
-Overlapping, near (0–150 bp) or far; the classes distance is scored in, by both scores. In the **assignment score**
+Overlapping, near (0–150 bp), far_151-300, far_301-500 or far_over_500 (> 500 bp); the classes distance is scored in, by both scores. In the **assignment score**
 a distance error is only where eris puts the IS end, since the expected and reported gene are the same.
 
 **Miss cause**:

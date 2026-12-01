@@ -8,11 +8,10 @@ from statistics import median
 
 import pandas as pd
 
-from eris_validation.score import Result
+from eris_validation.score import BANDS, Result
 from eris_validation.truth import SIDES
 
 TRUTH_STATUSES = ('TP', 'FN')
-BANDS = ('overlapping', 'near', 'far')
 
 
 def ratio(a: int, b: int) -> float | None:

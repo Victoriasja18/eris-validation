@@ -59,7 +59,9 @@ def by(rows, key):
 
 def test_bands():
     assert [band(-1), band(0), band(150), band(151), band(0, overlapping=True)] == [
-        "overlapping", "near", "near", "far", "overlapping"]
+        "overlapping", "near", "near", "far_151-300", "overlapping"]
+    assert [band(300), band(301), band(500), band(501)] == [
+        "far_151-300", "far_301-500", "far_301-500", "far_over_500"]
 
 
 def test_first_flanks_are_the_nearest_per_side_per_locus():
@@ -165,7 +167,7 @@ def test_side_metrics(result):
 def test_distance_metrics_and_no_effect_metrics(result):
     m = metrics(result)
     assert counts(row(m, "distance", "near")) == (1, 0, 1, 0) and row(m, "distance", "near")["f1"] == 1.0
-    assert row(m, "distance", "far")["recall"] is None
+    assert row(m, "distance", "far_151-300")["recall"] is None
     assert {r["dimension"] for r in m} == {"side", "distance"}
 
 

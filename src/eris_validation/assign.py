@@ -10,7 +10,7 @@ matched to it by gene ID, so a gene-calling error appears on both sides and cann
 - Recall, over expected relations, found at any hop: TP, else FN `undetected`, `wrong_side`, `wrong_IS`, `not_found`.
 - Headline precision and recall leave the IS-detection errors (`overcall`, `undetected`) out.
 - Distance, on found relations: the expected and reported gene are the same, so the error between the two distances
-  is only where eris puts the IS end. Scored in bands (overlapping, near, far) and as absolute error.
+  is only where eris puts the IS end. Scored in bands (overlapping, near, far_151-300, far_301-500, far_over_500) and as absolute error.
 
 See docs/design.md, "Assignment score".
 """
@@ -26,7 +26,7 @@ from Bio import SeqIO
 from eris_validation.eris_output import ErisOutputError, Flank
 from eris_validation.isoforms import group_of
 from eris_validation.place import Placement
-from eris_validation.score import Thresholds, band, first_flanks
+from eris_validation.score import BANDS, Thresholds, band, first_flanks
 from eris_validation.tables import f1, ratio
 from eris_validation.truth import SIDES, TruthError
 
@@ -293,8 +293,6 @@ def headline(result: AssignResult) -> dict[str, dict]:
                      'precision_inclusive': ratio(tp_calls, len(fl)), 'recall_inclusive': ratio(tp, len(rel))}
     return out
 
-
-BANDS = ('overlapping', 'near', 'far')
 
 
 def _found(result: AssignResult) -> list[dict]:

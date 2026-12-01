@@ -104,7 +104,7 @@ relation key (e.g. two copies of one IS with the same flank) are kept as one, th
   neighbouring IS is judged per case, with `distance_error` as a hint (a small error means the same IS position).
 - **Unplaceable genes** count as FP.
 - **Distance:** on relations found on their side, truth and eris distances binned into overlapping (< 0, or eris overlap
-  context), near (0–150 bp), far (> 150 bp). P/R/F1 per band, band agreement, and absolute error (median, max, share
+  context), near (0–150 bp), far_151-300, far_301-500, far_over_500 (> 500 bp). P/R/F1 per band, band agreement, and absolute error (median, max, share
   within 10 and 50 bp). eris reports overlaps as 0.
 - **Effect:** not scored (since 2026-11-11). Truth and eris effects are carried into `relations.tsv` only.
 - (Formerly: only disrupted was scored. eris `DISRUPTED` or `TRUNCATED` counted as disrupted. Upregulated was shown in the
@@ -207,7 +207,7 @@ Scored on found relations (revised 2026-11-18; first agreed as information only)
 gene and eris's reported gene are the same pyfgs gene, so the difference between `expected_distance` (smallest gap
 from any copy in the relation to the gene) and `eris_distance` is only where eris puts the IS end against the BED;
 gene calling cannot cause it. Each found relation gets `expected_band`, `eris_band` (overlapping, near ≤ 150 bp,
-far; an eris overlap context is overlapping), `distance_band_ok` and `distance_error` = |eris − max(0, expected)|,
+far_151-300, far_301-500, far_over_500; an eris overlap context is overlapping), `distance_band_ok` and `distance_error` = |eris − max(0, expected)|,
 since eris reports an overlap as 0. `metrics.tsv` gets precision, recall and F1 per band; `details.tsv` gets band
 agreement and the median, max, within-10 bp and within-50 bp error. Multi-hop flanks on a graph carry the summed
 contig and link lengths, so their errors are larger.
