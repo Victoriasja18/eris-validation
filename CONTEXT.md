@@ -1,7 +1,7 @@
 # eris-validation
 
-Scores eris's IS–CDS relations in two ways: the **curated score** against a relation truth set curated outside this repo,
-and the **assignment score** against an answer key built from eris's own genes. Terms owned by eris itself (flank,
+Scores eris's IS–CDS relations in two ways: the **assignment score** (main, always run) against an answer key built
+from eris's own genes, and the **curated score** (optional) against a relation truth set curated outside this repo. Terms owned by eris itself (flank,
 relation, context, effect, disrupted, truncated, upregulated) keep eris's meaning.
 
 ## Language

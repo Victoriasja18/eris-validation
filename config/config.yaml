@@ -9,6 +9,10 @@ eris:
   repo: https://github.com/Victoriasja18/eris.git
   commit: 7b9a6dce96fde25b17950312c9bd05ede2ad2b99
 
+# The assignment score always runs. The curated score (against each sample's curated `truth`) runs only when this is
+# true, or with --config curated=true.
+curated: false
+
 # ISfinder minimap2 index given to eris (-d). Checked first: a genome index here makes GFA runs hang.
 is_db: ../data/IS_n.mmi
 

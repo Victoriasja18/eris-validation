@@ -10,10 +10,11 @@ precision, recall and F1 for side and distance, and a row-level table of every w
 with Snakemake. (Effect, i.e. disrupted, was scored until 2026-11-11 and is now left out as not a priority; the truth
 may still carry it.)
 
-Two scores answer two questions. The **curated score** (most of this document) asks "are these the right genes?"
-against curated RefSeq relations. The **assignment score** ([below](#assignment-score)) asks "did eris attach its own
-genes to the right side of the right IS?", with an answer key built from eris's own genes so that gene-calling errors
-cannot cause a mismatch.
+Two scores answer two questions. The **assignment score** ([below](#assignment-score)) is the main one and always
+runs: it asks "did eris attach its own genes to the right side of the right IS?", with an answer key built from eris's
+own genes so that gene-calling errors cannot cause a mismatch. The **curated score** (most of this document) is
+optional (`curated: true` in `config/config.yaml`, or `--config curated=true`): it asks "are these the right genes?"
+against curated RefSeq relations. (Decided 2026-12-07.)
 
 Terms are defined in [CONTEXT.md](../CONTEXT.md). Why the scorer lives here and not in eris:
 [ADR 0001](adr/0001-independent-scorer.md). Why the assignment score's answer key comes from eris's own genes:
@@ -29,7 +30,7 @@ Per assembly, one row of `config/samples.tsv`:
 | `assembly_type` | `complete`, `simulated` or `real` |
 | `assembly` | FASTA or GFA given to eris |
 | `reference` | complete reference genome FASTA, used to place eris genes |
-| `truth` | relation truth TSV, curated outside this repo (schema below) |
+| `truth` | relation truth TSV, curated outside this repo (schema below); curated score only, may be empty while it is off |
 | `replicons` | optional; limit the truth to these replicons (simulated EC958 GFA is chromosome-only); curated score only |
 | `is_bed` | truth IS copies for the assignment score: replicon, start, end, name, strand (BED6). Complete and real EC958 use `complete_ec958_IS.reanotated.sorted.bed`; simulated uses the chromosome-only `ec958_IS.reannotated.sorted.bed` |
 
@@ -68,9 +69,11 @@ relation key (e.g. two copies of one IS with the same flank) are kept as one, th
 ## Steps
 
 1. **Install eris** at the pinned commit (conda env).
-2. **Check truth**: schema and replicons as above; limit to `replicons` if given.
-3. **Run eris** twice per assembly (hops 3 scored, hops 20 reach), producing `_report.tsv`, `_cds.fna` and `_assembly.gff`.
-4. **Score** (`erisval score`): reads `_report.tsv`, `_cds.fna`, `_assembly.gff`, the assembly, the reference and the truth. Does not import eris.
+2. **Check truth** (curated score only): schema and replicons as above; limit to `replicons` if given.
+3. **Run eris** twice per assembly (hops 3 scored, hops 20 reach), producing `_report.tsv`, `_cds.fna`, `_assembly.gff`
+   and `_loci.fasta`.
+4. **Assign** (`erisval assign`), always: see [Assignment score](#assignment-score).
+5. **Score** (`erisval score`), only when `curated` is on: reads `_report.tsv`, `_cds.fna`, `_assembly.gff`, the assembly, the reference and the truth. Does not import eris.
    - Join report genes to `_cds.fna`: by `gene_id` (`<contig>_<start>_<end>`, 0-based) when records carry it, else by
      the coordinates in older pyfgs-style records (`<contig>_FGS_<n>`, 1-based). A reported gene missing from the FASTA
      stops the run.
@@ -78,7 +81,7 @@ relation key (e.g. two copies of one IS with the same flank) are kept as one, th
      placements matches if any of them does.
    - Match: same replicon, same strand, overlap ≥ 50% of the shorter of the two.
    - IS names: copy suffix stripped, then mapped to their isoform group. No family fallback.
-5. **Combine** every assembly's metrics into `results/metrics.tsv`.
+6. **Combine** every assembly's metrics, per score.
 
 ## Scoring rules
 
@@ -133,8 +136,8 @@ or the found relations (distance).
 ## Assignment score
 
 Agreed 2026-11-17 by Victoria Sjalim with Claude (grilling, four rounds), from the handoff of 2026-11-13. Run by
-`erisval assign`, its own subcommand and Snakemake rule; it shares the eris runs with the curated score but not its
-truth.
+`erisval assign`, its own subcommand and Snakemake rule (`assign`, the workflow's default target); it shares the eris
+runs with the curated score but not its truth.
 
 ### Answer key
 

@@ -2,11 +2,18 @@
 
 Validates how well [eris](https://github.com/Victoriasja18/eris) reports, for each insertion sequence (IS), which CDS lies
 **upstream** and **downstream** and **how far** away. For every assembly it gives precision, recall and F1 for side
-and distance, confusion matrices, and a row-level table of every wrong prediction. Effects (disrupted, truncated) are
-not scored for now; they are only carried into `relations.tsv`.
+and distance, confusion matrices, and a row-level table of every wrong prediction.
 
-The truth is always curated outside this repo. The scorer reads only eris's output files, so any eris version can be
-validated. Design: [docs/design.md](docs/design.md). Terms: [CONTEXT.md](CONTEXT.md).
+Two scores, both reading only eris's output files, so any eris version can be validated:
+
+- The **assignment score** (main, always run) asks "did eris attach its own genes to the right side of the right IS?".
+  Its answer key is the nearest gene eris itself called on each side of each truth IS copy (a BED), so gene-calling
+  errors cannot count against eris.
+- The **curated score** (optional, `curated: true`) asks "are these the right genes?" against IS–CDS relations curated
+  outside this repo, so gene-calling errors do count. Effects (disrupted, truncated) are not scored; they are only
+  carried into its `relations.tsv`.
+
+Design: [docs/design.md](docs/design.md). Terms: [CONTEXT.md](CONTEXT.md).
 
 ## Setup
 
@@ -28,27 +35,38 @@ installed. Genome data is not in git; the example sample sheet expects it in `..
 ## Run
 
 ```bash
-uv run snakemake --cores 4
+uv run snakemake --cores 4                         # the assignment score
+uv run snakemake --cores 4 --config curated=true   # the curated score as well
 ```
 
 Per assembly, eris runs twice: the scored run (`hops: 3`) and a reach run (`reach_hops: 20`) used only to tell budget
-misses from gene misses. Results land in `<outdir>/<genome>/<assembly_type>/`, with every assembly combined in
-`<outdir>/metrics.tsv` and `<outdir>/details.tsv`. Set `outdir` in `config/config.yaml`, or per run with
-`--config outdir=results`.
+misses from the others. Set `outdir` in `config/config.yaml`, or per run with `--config outdir=results`.
+
+- Assignment score: `<outdir>/<genome>/<assembly_type>/assignment/`, every assembly combined in
+  `<outdir>/assignment/metrics.tsv` and `<outdir>/assignment/details.tsv`.
+- Curated score (if on): `<outdir>/<genome>/<assembly_type>/`, combined in `<outdir>/metrics.tsv` and
+  `<outdir>/details.tsv`. Set `curated: true` in `config/config.yaml` to run it every time.
 
 To score an eris run you already have, without Snakemake:
 
 ```bash
+uv run erisval assign --report run_report.tsv --assembly asm.gfa --assembly-gff run_assembly.gff \
+    --loci-fasta run_loci.fasta --reference ref.fa --is-bed is_copies.bed --groups isoform_groups.tsv \
+    -o results/my_run/assignment
 uv run erisval score --report run_report.tsv --cds run_cds.fna --reference ref.fa --truth truth.tsv \
     --groups isoform_groups.tsv -o results/my_run
 ```
 
-`--groups` is eris's `tests/isoform_groups.tsv`. Add `--reach-report`/`--reach-cds` for miss causes, and
-`--assembly`/`--assembly-gff` (the assembly and eris's `_assembly.gff`) so `not_called` is told from `not_reported`.
+`--groups` is eris's `tests/isoform_groups.tsv`. For `assign`, add `--reach-report` for miss causes; without
+`--loci-fasta` (or with an eris whose `_loci.fasta` header has no locus location) `undetected` is not computed. For
+`score`, add `--reach-report`/`--reach-cds` for miss causes, and `--assembly`/`--assembly-gff` (the assembly and eris's
+`_assembly.gff`) so `not_called` is told from `not_reported`.
 
 ## Adding a genome
 
-1. Prepare a truth TSV in the schema in [docs/design.md](docs/design.md#truth-schema) and check it:
+1. Prepare a BED6 of the truth IS copies on the reference (replicon, start, end, name, strand), for the assignment
+   score. Only for the curated score: also a truth TSV in the schema in
+   [docs/design.md](docs/design.md#truth-schema), checked with
    `uv run erisval check-truth --truth truth.tsv --reference ref.fa --groups isoform_groups.tsv`
 2. Add a row per assembly to `config/samples.tsv`:
 
@@ -58,10 +76,15 @@ uv run erisval score --report run_report.tsv --cds run_cds.fna --reference ref.f
    | `assembly_type` | `complete`, `simulated` or `real` |
    | `assembly` | FASTA or GFA given to eris |
    | `reference` | complete reference genome FASTA |
-   | `truth` | relation truth TSV |
-   | `replicons` | optional, comma-separated: score only these replicons (e.g. a chromosome-only assembly) |
+   | `is_bed` | truth IS copies (BED6), for the assignment score; for a chromosome-only assembly, a chromosome-only BED |
+   | `truth` | relation truth TSV, for the curated score; may be empty while `curated` is off |
+   | `replicons` | optional, comma-separated: score only these replicons (e.g. a chromosome-only assembly); curated score only |
 
 ## Outputs
+
+Both scores write the same five tables, the assignment score into `assignment/`. Below are the curated score's
+columns and reasons; the assignment score's (`overcall`, `undetected`, `not_nearest_gene`, the headline that leaves
+the IS-detection errors out) are in [docs/design.md](docs/design.md#assignment-score).
 
 | file | content |
 |---|---|

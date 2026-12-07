@@ -1,8 +1,10 @@
 """
-Runs eris on every assembly in the sample sheet and scores its IS–CDS relations against the curated truth.
+Runs eris on every assembly in the sample sheet and scores its IS–CDS relations: the assignment score always, and the
+curated score against the curated truth when `curated: true`.
 
     snakemake --cores 4                                  # everything, into `outdir` from config/config.yaml
     snakemake --cores 4 --config outdir=results          # somewhere else
+    snakemake --cores 4 --config curated=true            # the curated score as well
 """
 import pandas as pd
 
@@ -17,6 +19,16 @@ if SAMPLES.index.duplicated().any():
 OUT = config.get("outdir", "results")
 COMMIT = config["eris"]["commit"]
 ERIS_DIR = f"resources/eris/{COMMIT}"
+CURATED = str(config.get("curated", False)).lower() in ("true", "1", "yes")
+
+for column, needed in (("is_bed", True), ("truth", CURATED)):
+    if needed and (column not in SAMPLES or (SAMPLES[column] == "").any()):
+        raise ValueError(f"samples.tsv: every row needs a value in '{column}'" + (" when curated is on" if column == "truth" else ""))
+
+
+wildcard_constraints:
+    genome="[^/]+",
+    assembly_type="[^/]+",
 
 
 def sample(wildcards):
@@ -29,5 +41,6 @@ include: "rules/score.smk"
 
 rule all:
     input:
-        f"{OUT}/metrics.tsv",
-        f"{OUT}/details.tsv",
+        f"{OUT}/assignment/metrics.tsv",
+        f"{OUT}/assignment/details.tsv",
+        [f"{OUT}/metrics.tsv", f"{OUT}/details.tsv"] if CURATED else [],
