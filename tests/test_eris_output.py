@@ -51,6 +51,16 @@ def test_called_genes_by_id_are_keyed_like_the_report_and_include_pseudogenes(tm
         "ctgA_2_8": "ATGAAA", "ctgB_1_7": "ATGTAA", "ctgA_0_4": "CCAT"}
 
 
+def test_called_genes_by_id_take_the_gff_id_when_eris_names_genes_like_the_report(tmp_path):
+    # eris since #50 names a gene '<contig>_<start>_<end>' with a 1-based start, in the GFF's ID and the report alike
+    (tmp_path / "a.gff").write_text("##gff-version 3\n"
+                                    "ctgA\tpyfgs_v0.0.3\tCDS\t3\t8\t1.3\t+\t0\tID=ctgA_3_8;inference=ab initio\n"
+                                    "ctgB\tpyfgs_v0.0.3\tCDS\t2\t7\t1.1\t-\t0\tID=ctgB_2_7\n")
+    (tmp_path / "asm.fa").write_text(">ctgA\nCCATGAAAGG\n>ctgB\nGTTACATTTT\n")
+    assert read_called_genes_by_id(tmp_path / "a.gff", tmp_path / "asm.fa") == {
+        "ctgA_3_8": "ATGAAA", "ctgB_2_7": "ATGTAA"}
+
+
 def test_a_called_gene_on_a_contig_missing_from_the_assembly_stops(tmp_path):
     (tmp_path / "a.gff").write_text(GFF)
     (tmp_path / "asm.fa").write_text(">ctgA\nCCATGAAAGG\n")

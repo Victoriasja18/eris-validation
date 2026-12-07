@@ -93,8 +93,9 @@ def read_called_genes(gff: Path, assembly: Path) -> list[str]:
 def read_called_genes_by_id(gff: Path, assembly: Path) -> dict[str, str]:
     """
     {gene_id: coding sequence} for every gene pyfgs called, CDS and pseudogenes (frameshifted calls, which eris also
-    reports). Keyed like the report's gene_id, `<contig>_<start>_<end>` (0-based, half-open), built from the GFF
-    columns: the GFF's own ID (`<contig>_FGS_<n>`) is not the report's.
+    reports). Keyed like the report's gene_id, `<contig>_<start>_<end>`. eris since #50 writes that same name, with a
+    1-based start, as the GFF's ID, which is then taken as it is. Older eris has an ID of its own (`<contig>_FGS_<n>`)
+    and a 0-based start in the report, so the key is built from the GFF columns instead.
     """
     contigs = _read_assembly(assembly)
     genes = {}
@@ -107,7 +108,9 @@ def read_called_genes_by_id(gff: Path, assembly: Path) -> dict[str, str]:
             if contig not in contigs:
                 raise ErisOutputError(f"called gene on contig {contig} in {gff} is not in {assembly}")
             seq = contigs[contig][start:end]
-            genes[f"{contig}_{start}_{end}"] = reverse_complement(seq) if strand == '-' else seq
+            gff_id = next((a[3:] for a in fields[8].split(';') if a.startswith('ID=')), '')
+            key = gff_id if gff_id == f"{contig}_{start + 1}_{end}" else f"{contig}_{start}_{end}"
+            genes[key] = reverse_complement(seq) if strand == '-' else seq
     return genes
 
 
